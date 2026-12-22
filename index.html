@@ -1,0 +1,1391 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Kebijakan keamanan: halaman ini diblokir dari mengirim data ke mana pun (connect-src 'none') -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<link rel="icon" href="data:,">
+<title>RentalGuard — Watermark KTP &amp; Generator Nota Sewa</title>
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+[hidden] { display: none !important; }
+/* Penting untuk HP dan tidak bergantung pada Tailwind: geser jari di canvas tidak menggulir halaman */
+#cropCanvas, canvas.sign, #ktpCanvas.censor { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+</style>
+<style type="text/tailwindcss">
+@import "tailwindcss";
+
+@layer base {
+  body { @apply bg-slate-100 pb-24 font-sans text-[15px] leading-normal text-slate-900; }
+  input:not([type=checkbox], [type=radio], [type=range], [type=file]), select, textarea {
+    @apply mt-1 block w-full min-w-0 rounded-[10px] border border-slate-300 bg-white px-3 py-2.5 text-base font-normal text-slate-900 focus:outline-2 focus:-outline-offset-1 focus:outline-indigo-600;
+  }
+  input[type=range] { @apply block h-8 w-full accent-indigo-600; }
+  input[readonly], textarea[readonly] { @apply bg-slate-100 text-slate-600; }
+  input[type=checkbox], input[type=radio] { @apply size-5 flex-none accent-emerald-600; }
+  input[type=file] { @apply hidden; }
+}
+
+@layer components {
+  .wrap { @apply mx-auto w-full max-w-[720px] px-3.5; }
+  header { @apply bg-linear-to-br from-indigo-950 to-indigo-800 pt-4 pb-3.5 text-white; }
+  header h1 { @apply text-xl font-extrabold; }
+  header p { @apply mt-0.5 mb-2 text-[13px] text-indigo-200; }
+  .badge { @apply inline-block rounded-full border border-emerald-500 bg-emerald-950 px-2.5 py-1 text-[11px] font-semibold text-emerald-200; }
+
+  /* Navigasi langkah */
+  nav { @apply sticky top-0 z-20 border-b border-slate-200 bg-white; }
+  .steps { @apply grid grid-cols-4 gap-1 py-2; }
+  .step { @apply cursor-pointer p-0.5 text-[11px] leading-tight text-slate-500; }
+  .step b { @apply mx-auto mb-1 flex size-7 items-center justify-center rounded-full bg-slate-200 text-[13px]; }
+  .step.done b { @apply bg-emerald-600 text-white; }
+  .step.active { @apply font-bold text-indigo-800; }
+  .step.active b { @apply bg-indigo-600 text-white; }
+  footer.bar { @apply fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white pt-2.5 pb-[calc(10px+env(safe-area-inset-bottom))]; }
+  footer.bar .wrap { @apply flex gap-2.5; }
+  footer.bar .btn { @apply flex-1; }
+
+  /* Kartu, form, tombol */
+  .card { @apply mt-3.5 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs; }
+  .card h2 { @apply mb-2.5 text-base font-bold; }
+  label.f { @apply mb-2.5 block text-xs font-semibold text-slate-600; }
+  .two { @apply grid grid-cols-1 gap-x-2.5 min-[520px]:grid-cols-2; }
+  .btn { @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-transparent px-3.5 py-2 text-center text-sm font-bold disabled:cursor-not-allowed disabled:opacity-45; }
+  .pri { @apply bg-indigo-600 text-white; }
+  .ok { @apply bg-emerald-600 text-white; }
+  .sec { @apply border-slate-300 bg-white text-slate-700; }
+  .dan { @apply border-red-200 bg-red-50 text-red-600; }
+  .full { @apply mt-2 w-full; }
+  .row { @apply flex flex-wrap gap-2; }
+  .row > * { @apply flex-[1_1_140px]; }
+  .check { @apply flex items-center gap-2.5 py-1.5 text-sm; }
+  .check span { @apply flex-1 wrap-anywhere; }
+  .x { @apply cursor-pointer px-2.5 py-1 text-[22px] leading-none text-red-600; }
+  .hint { @apply mt-1 text-xs font-normal text-slate-500; }
+  .warn { @apply mt-1 text-[13px] font-semibold text-red-600; }
+  .note { @apply rounded-[10px] border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-[13px] text-emerald-800; }
+
+  /* Canvas, foto, ringkasan */
+  canvas.ktp { @apply block h-auto w-full rounded-[10px] bg-slate-200; }
+  canvas.ktp.censor { @apply cursor-crosshair outline-3 outline-red-600 outline-dashed; }
+  canvas.sign { @apply block aspect-[600/260] w-full cursor-crosshair rounded-xl border-2 border-dashed border-slate-400 bg-white; }
+  .thumbs { @apply mt-2.5 grid grid-cols-2 gap-2.5; }
+  .thumbs img { @apply block aspect-[4/3] w-full rounded-[10px] bg-slate-100 object-contain; }
+  .sum { @apply flex justify-between gap-3 border-b border-slate-100 py-1 text-sm; }
+  .sum span:last-child { @apply text-right font-semibold wrap-anywhere; }
+  .total { @apply mt-2 rounded-xl bg-indigo-950 px-3.5 py-3 text-white; }
+  .total .sum { @apply border-indigo-800; }
+  .total .big { @apply text-lg text-emerald-300; }
+
+  /* Crop, aturan sewa */
+  #cropCanvas { @apply mx-auto block h-auto max-h-[60vh] w-auto max-w-full cursor-move rounded-[10px]; }
+  #ktpCropper, #ktpEditor { @apply scroll-mt-20; }
+  .btn[aria-pressed=true] { @apply border-indigo-600 bg-indigo-50 text-indigo-800; }
+  .lbl { @apply mb-1 text-xs font-semibold text-slate-600; }
+  .amber { @apply mb-3 inline-block rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800; }
+
+  /* Toast & dialog */
+  #toast { @apply pointer-events-none fixed bottom-[90px] left-1/2 z-50 w-max max-w-[90vw] -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm text-white opacity-0 transition-opacity; }
+  #toast.show { @apply opacity-100; }
+  #toast.err { @apply bg-red-700; }
+  #modal { @apply fixed inset-0 z-60 flex items-center justify-center bg-slate-900/60 p-5; }
+  #modal .card { @apply w-full max-w-[360px]; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>🛡️ RentalGuard</h1>
+    <p>Watermark KTP &amp; Generator Nota Sewa</p>
+    <span class="badge">🔒 100% Proses Lokal di Browser — Foto Tidak Dikirim ke Server</span>
+  </div>
+</header>
+
+<nav aria-label="Langkah"><div class="wrap steps" id="steps">
+  <button type="button" class="step" data-go="0"><b>1</b>Profil Usaha</button>
+  <button type="button" class="step" data-go="1"><b>2</b>Watermark KTP</button>
+  <button type="button" class="step" data-go="2"><b>3</b>Nota &amp; Unit</button>
+  <button type="button" class="step" data-go="3"><b>4</b>TTD &amp; Export</button>
+</div></nav>
+
+<main class="wrap">
+
+<!-- ========== 1. PROFIL ========== -->
+<section class="tab">
+  <div class="card">
+    <h2>Profil Usaha</h2>
+    <p class="note mb-3" id="lockNote" hidden>🔒 Sebagian branding dikunci oleh konfigurasi aplikasi.</p>
+    <label class="f">Nama Usaha Rental<input id="pNama" placeholder="mis. Berkah Rental"></label>
+    <label class="f">Alamat<textarea id="pAlamat" rows="2"></textarea></label>
+    <div class="two">
+      <label class="f">Nomor WhatsApp<input id="pWa" type="tel" inputmode="tel" placeholder="08xxxxxxxxxx"></label>
+      <label class="f">Nama Pemilik / Admin<input id="pOwner"></label>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Aturan Sewa &amp; Keterlambatan</h2>
+    <p class="amber">⚠️ Sesuaikan dengan aturan usaha Anda</p>
+    <label class="f">Toleransi Keterlambatan (jam)
+      <select id="pToleransi">
+        <option value="0">0 jam</option><option value="1">1 jam</option><option value="2">2 jam</option><option value="3">3 jam</option>
+        <option value="4">4 jam</option><option value="5">5 jam</option><option value="6">6 jam</option>
+      </select>
+    </label>
+    <fieldset class="mb-3">
+      <legend class="lbl">Jika melewati toleransi</legend>
+      <label class="check"><input type="radio" name="pAturan" value="hari"><span>Bulatkan +1 hari penuh</span></label>
+      <label class="check"><input type="radio" name="pAturan" value="overtime"><span>Tetap dihitung hari awal (catat jam overtime untuk info denda)</span></label>
+    </fieldset>
+    <label class="f">Syarat &amp; Ketentuan Default<textarea id="pSyarat" rows="9"></textarea></label>
+    <label class="f">Denda Keterlambatan Default<textarea id="pDenda" rows="3"></textarea></label>
+  </div>
+  <div class="card">
+    <h2>Logo Usaha <small class="hint">(opsional)</small></h2>
+    <img id="logoPreview" alt="Pratinjau logo" class="mb-2 max-h-[100px] max-w-[160px]" hidden>
+    <div class="row">
+      <label class="btn sec" id="logoPick">Pilih Logo<input type="file" id="pLogo" accept="image/*"></label>
+      <button type="button" class="btn dan" id="logoDel" hidden>Hapus Logo</button>
+    </div>
+  </div>
+  <div class="card">
+    <label class="check"><input type="checkbox" id="pCustom"><span>Mode Demo / Custom Footer</span></label>
+    <label class="f" id="footerWrap" hidden>Teks footer PDF<input id="pFooter" maxlength="100"></label>
+    <div class="row mt-2">
+      <button type="button" class="btn ok" id="pSave">Simpan Profil</button>
+      <button type="button" class="btn dan" id="pReset">Reset Profil</button>
+    </div>
+    <p class="hint">Hanya data profil ini yang disimpan di perangkat (localStorage).</p>
+  </div>
+</section>
+
+<!-- ========== 2. KTP ========== -->
+<section class="tab" hidden>
+  <div class="card">
+    <h2>Foto KTP Penyewa</h2>
+    <p class="note">Foto hanya ada di memori selama halaman terbuka. Tidak disimpan dan tidak diunggah.</p>
+    <div class="row mt-2.5">
+      <label class="btn pri">📷 Kamera<input type="file" id="ktpCam" accept="image/*" capture="environment"></label>
+      <label class="btn sec">🖼️ Galeri<input type="file" id="ktpFile" accept="image/*"></label>
+    </div>
+  </div>
+  <div class="card" id="ktpCropper" hidden>
+    <h2>Potong &amp; Putar Foto</h2>
+    <p class="hint mb-2">Geser kotak atau tarik titik putih sampai pas dengan tepi KTP.</p>
+    <canvas id="cropCanvas" aria-label="Area potong foto KTP"></canvas>
+    <div class="row mt-2">
+      <button type="button" class="btn sec" id="ratioKtp">Rasio KTP (1.58:1)</button>
+      <button type="button" class="btn sec" id="ratioFree">Bebas</button>
+    </div>
+    <div class="row mt-2">
+      <button type="button" class="btn sec" id="rotateBtn">↻ Putar 90°</button>
+      <button type="button" class="btn sec" id="cropReset">Reset ke Foto Asli</button>
+    </div>
+    <button type="button" class="btn ok full" id="cropApply">✔ Terapkan Crop</button>
+    <button type="button" class="btn dan full" id="cropRemove">Hapus Foto KTP</button>
+  </div>
+  <div class="card">
+    <h2>Teks Watermark</h2>
+    <label class="f">Keperluan<input id="wKeperluan" value="Verifikasi Sewa" maxlength="60"></label>
+    <label class="f">Nama Tujuan<input id="wTujuan" placeholder="Terisi dari Profil Usaha" maxlength="60"></label>
+    <label class="f">Tanggal<input id="wTanggal" type="date"></label>
+    <p class="note wrap-anywhere" id="wPreview"></p>
+  </div>
+  <div class="card" id="ktpEditor" hidden>
+    <h2>Pratinjau Watermark &amp; Sensor</h2>
+    <canvas id="ktpCanvas" class="ktp"></canvas>
+    <button type="button" class="btn sec full" id="cropEdit">✂️ Ubah Crop / Putar</button>
+    <div class="row mt-2">
+      <button type="button" class="btn sec" id="censorBtn" aria-pressed="false">⬛ Mode Sensor: Mati</button>
+      <button type="button" class="btn sec" id="censorUndo">Urungkan</button>
+      <button type="button" class="btn dan" id="censorClear">Hapus Sensor</button>
+    </div>
+    <p class="hint" id="censorHint" hidden>Seret di atas foto untuk menutup bagian sensitif. Matikan mode ini untuk menggulir lewat foto.</p>
+    <div class="mt-3">
+      <label class="f">Opacity teks: <output id="oOp"></output><input type="range" id="wOpacity" min="15" max="80" value="40"></label>
+      <label class="f">Ukuran teks: <output id="oSize"></output><input type="range" id="wSize" min="15" max="80" value="32"></label>
+      <label class="f">Sudut rotasi: <output id="oAngle"></output><input type="range" id="wAngle" min="-90" max="90" value="-30"></label>
+      <label class="f">Jarak antar pola: <output id="oGap"></output><input type="range" id="wGap" min="10" max="100" value="35"></label>
+      <label class="f">Warna teks
+        <select id="wColor"><option value="white">Putih (bayangan tipis)</option><option value="red" selected>Merah transparan</option><option value="black">Hitam</option></select>
+      </label>
+      <label class="check"><input type="checkbox" id="wFrame" checked><span>Tambah Bingkai &amp; Stempel Tanggal di Sudut</span></label>
+    </div>
+    <button type="button" class="btn ok full" id="ktpDownload">⬇️ Unduh Foto KTP Ber-watermark (JPG)</button>
+    <button type="button" class="btn pri full" id="ktpUse">Gunakan untuk Nota Sewa →</button>
+    <button type="button" class="btn dan full" id="ktpRemove">Hapus Foto KTP</button>
+  </div>
+</section>
+
+<!-- ========== 3. NOTA ========== -->
+<section class="tab" hidden>
+  <div class="card">
+    <h2>Nota &amp; Penyewa</h2>
+    <label class="f">Nomor Nota<input id="nNo"></label>
+    <label class="f">Nama Lengkap Penyewa *<input id="cNama" autocomplete="off"></label>
+    <div class="two">
+      <label class="f">No. WhatsApp<input id="cWa" type="tel" inputmode="tel" autocomplete="off"></label>
+      <label class="f">Jaminan Tambahan
+        <input id="cJaminan" list="jaminanList" placeholder="Pilih atau ketik">
+        <datalist id="jaminanList"><option value="KTP Asli"><option value="SIM"><option value="Deposit Uang"><option value="STNK Kendaraan Pribadi"></datalist>
+      </label>
+    </div>
+    <label class="f">Alamat Domisili<textarea id="cAlamat" rows="2"></textarea></label>
+  </div>
+  <div class="card">
+    <h2>Unit</h2>
+    <label class="f">Kategori Unit
+      <select id="uKat"><option value="kendaraan">Motor / Mobil</option><option value="kamera">Kamera / Lensa</option><option value="camping">Alat Camping</option><option value="custom">Custom / Lainnya</option></select>
+    </label>
+    <label class="f">Nama / Tipe Unit<input id="uNama" placeholder="mis. Honda Vario 160"></label>
+    <div class="two" data-kat="kendaraan">
+      <label class="f">Plat Nomor<input id="uPlat" autocapitalize="characters"></label>
+      <label class="f">KM Awal<input id="uKm" inputmode="numeric"></label>
+    </div>
+    <label class="f" data-kat="kamera">Serial Number<input id="uSerial"></label>
+    <label class="f" data-kat="camping">Kode Set<input id="uKode"></label>
+    <div class="text-xs font-semibold text-slate-600">Checklist Kelengkapan</div>
+    <div id="checklist"></div>
+    <div class="flex items-end gap-2">
+      <input id="newItem" placeholder="Tambah item baru" aria-label="Item checklist baru">
+      <button type="button" class="btn sec" id="addItem">Tambah</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Waktu &amp; Biaya</h2>
+    <div class="two">
+      <label class="f">Tanggal &amp; Jam Ambil<input type="datetime-local" id="tAmbil"></label>
+      <label class="f">Tanggal &amp; Jam Kembali<input type="datetime-local" id="tKembali"></label>
+    </div>
+    <p class="note whitespace-pre-line" id="durasi"></p>
+    <p class="hint" id="overtimeHint" hidden>Overtime tidak otomatis ditagih. Masukkan ke Biaya Tambahan bila ingin ditagih.</p>
+    <p class="warn" id="timeWarn" hidden>Waktu kembali harus setelah waktu ambil.</p>
+    <div class="two mt-2.5">
+      <label class="f">Tarif per Unit/Hari (Rp)<input class="money" id="bTarif" inputmode="numeric" placeholder="0"></label>
+      <label class="f">Jumlah Unit<input id="bQty" type="number" min="1" step="1" value="1" inputmode="numeric"></label>
+      <label class="f">Biaya Tambahan (Rp)<input class="money" id="bExtra" inputmode="numeric" placeholder="0"></label>
+      <label class="f">Diskon (Rp)<input class="money" id="bDisc" inputmode="numeric" placeholder="0"></label>
+      <label class="f">DP / Uang Muka (Rp)<input class="money" id="bDp" inputmode="numeric" placeholder="0"></label>
+    </div>
+    <div class="total" id="totalBox"></div>
+    <label class="f mt-3">Denda Keterlambatan (nota ini)<textarea id="nDenda" rows="2"></textarea></label>
+  </div>
+  <div class="card">
+    <h2>Foto Kondisi Awal Unit <small class="hint" id="photoCount"></small></h2>
+    <label class="btn sec full" id="photoBtn">📷 Tambah Foto<input type="file" id="unitFiles" accept="image/*" multiple></label>
+    <div class="thumbs" id="photos"></div>
+  </div>
+</section>
+
+<!-- ========== 4. EXPORT ========== -->
+<section class="tab" hidden>
+  <div class="card">
+    <h2>Ringkasan</h2>
+    <div id="summary"></div>
+  </div>
+  <div class="card">
+    <h2>Tanda Tangan Penyewa</h2>
+    <canvas class="sign" id="sigRenter" width="600" height="260" aria-label="Kotak tanda tangan penyewa"></canvas>
+    <button type="button" class="btn sec full" data-clear="sigRenter">Ulangi TTD</button>
+  </div>
+  <div class="card">
+    <h2>Tanda Tangan Pemilik / Admin</h2>
+    <canvas class="sign" id="sigOwner" width="600" height="260" aria-label="Kotak tanda tangan pemilik"></canvas>
+    <button type="button" class="btn sec full" data-clear="sigOwner">Ulangi TTD</button>
+  </div>
+  <div class="card">
+    <button type="button" class="btn pri full mt-0" id="pdfBtn">📄 Download Kontrak / Nota PDF (A4)</button>
+    <button type="button" class="btn ok full" id="waBtn">💬 Salin Rekap WhatsApp</button>
+    <button type="button" class="btn dan full" id="newBtn">🗑️ Buat Transaksi Baru (Hapus Data Sesi)</button>
+  </div>
+</section>
+</main>
+
+<footer class="bar"><div class="wrap">
+  <button type="button" class="btn sec" id="prevBtn">← Kembali</button>
+  <button type="button" class="btn pri" id="nextBtn">Lanjut →</button>
+</div></footer>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="modal" hidden><div class="card" role="dialog" aria-modal="true">
+  <p id="modalText" class="mb-3"></p>
+  <textarea id="modalCopy" rows="8" aria-label="Rekap untuk disalin manual" readonly hidden></textarea>
+  <div class="row mt-2"><button type="button" class="btn sec" id="modalNo">Batal</button><button type="button" class="btn pri" id="modalYes">Ya, lanjutkan</button></div>
+</div></div>
+
+<script>
+/* ============================================================
+   BRAND_CONFIG: ubah bagian ini untuk custom branding
+   ============================================================ */
+const BRAND_CONFIG = {
+  nama: '',                              // Nama usaha default, mis. 'Berkah Rental'
+  alamat: '',                            // Alamat default
+  wa: '',                                // Nomor WhatsApp, mis. '081234567890'
+  logo: '',                              // Opsional. Data URL: 'data:image/png;base64,....' (URL http diblokir)
+  footer: 'Dibuat dengan RentalGuard',   // Teks footer PDF
+  lockBranding: false                    // true = isian di atas yang TIDAK kosong tidak bisa diubah dari aplikasi
+};
+
+(function () {
+'use strict';
+
+/* ---------- Util ---------- */
+const $ = id => document.getElementById(id);
+const PROFILE_KEY = 'rentalguard_profil_v1';
+const DEFAULT_PROFILE = {
+  nama: BRAND_CONFIG.nama || '', alamat: BRAND_CONFIG.alamat || '', wa: BRAND_CONFIG.wa || '', owner: '',
+  toleransi: 1, aturan: 'overtime',
+  syarat: '1. Penyewa wajib menyerahkan jaminan yang sah; dikembalikan setelah unit dicek dan tagihan lunas.\n2. Kerusakan atau kehilangan unit/kelengkapan ditanggung penyewa sebesar biaya perbaikan atau penggantian.\n3. Unit dilarang dipindahtangankan, digadaikan, disewakan ulang, atau dipakai untuk melanggar hukum.\n4. Tilang, denda, dan risiko hukum selama masa sewa menjadi tanggung jawab penyewa.\n5. Perpanjangan sewa wajib dikonfirmasi sebelum jadwal kembali dan disetujui pemilik.',
+  denda: 'Rp 25.000 per jam per unit setelah lewat toleransi. Keterlambatan lebih dari 6 jam dihitung 1 hari sewa.',
+  logo: BRAND_CONFIG.logo || '', custom: false, footer: BRAND_CONFIG.footer || ''
+};
+// Teks contoh versi sebelumnya, untuk diganti otomatis bila belum pernah diubah pengguna
+const OLD_DEFAULTS = {
+  syarat: '1. Penyewa wajib menjaga unit dan mengembalikannya dalam kondisi seperti saat diterima.\n2. Kerusakan atau kehilangan selama masa sewa menjadi tanggung jawab penyewa.\n3. Unit dilarang dipindahtangankan, digadaikan, atau dipakai untuk melanggar hukum.\n4. Jaminan dikembalikan setelah unit diperiksa dan seluruh pembayaran lunas.',
+  denda: 'Keterlambatan dikenakan 10% dari tarif harian per jam. Lebih dari 5 jam dihitung 1 hari.'
+};
+const LOCKED = BRAND_CONFIG.lockBranding ? ['nama', 'alamat', 'wa', 'logo', 'footer'].filter(k => BRAND_CONFIG[k]) : [];
+const pad = n => String(n).padStart(2, '0');
+const isoDate = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const isoLocal = d => isoDate(d) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+const fmtDate = s => s ? s.slice(0, 10).split('-').reverse().join('/') : '-';
+const fmtDT = s => s ? fmtDate(s) + ' ' + s.slice(11, 16) : '-';
+const rupiah = n => (n < 0 ? '-' : '') + 'Rp ' + Math.abs(Math.round(n)).toLocaleString('id-ID');
+const num = id => Number($(id).value.replace(/\D/g, '')) || 0;
+const val = id => $(id).value.trim();
+const el = (tag, props) => Object.assign(document.createElement(tag), props || {});
+
+let toastTimer;
+function toast(msg, isError) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.className = 'show' + (isError ? ' err' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.className = ''; }, 2800);
+}
+function ask(text) {
+  return new Promise(resolve => {
+    $('modalText').textContent = text;
+    $('modalCopy').hidden = true;
+    $('modalNo').hidden = false;
+    $('modalYes').textContent = 'Ya, lanjutkan';
+    $('modal').hidden = false;
+    const done = v => { $('modal').hidden = true; resolve(v); };
+    $('modalYes').onclick = () => done(true);
+    $('modalNo').onclick = () => done(false);
+  });
+}
+
+/* ---------- Gambar ---------- */
+function loadUrl(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Format foto tidak didukung. Gunakan JPG atau PNG.'));
+    img.src = url;
+  });
+}
+async function loadImage(file) {
+  const url = URL.createObjectURL(file);
+  try { return await loadUrl(url); }
+  finally { URL.revokeObjectURL(url); }
+}
+function scaled(img, maxW, maxH, background) {
+  const r = Math.min(1, maxW / img.naturalWidth, maxH / img.naturalHeight);
+  const c = el('canvas');
+  c.width = Math.max(1, Math.round(img.naturalWidth * r));
+  c.height = Math.max(1, Math.round(img.naturalHeight * r));
+  const g = c.getContext('2d');
+  if (background) { g.fillStyle = background; g.fillRect(0, 0, c.width, c.height); }
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
+
+/* ---------- Navigasi ---------- */
+let current = 0;
+const tabs = document.querySelectorAll('.tab');
+const stepBtns = document.querySelectorAll('.step');
+function go(i) {
+  const prev = current;
+  current = Math.max(0, Math.min(3, i));
+  tabs.forEach((t, k) => { t.hidden = k !== current; });
+  stepBtns.forEach((b, k) => {
+    b.classList.toggle('active', k === current);
+    b.classList.toggle('done', k < current);
+    if (k === current) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
+  });
+  $('prevBtn').disabled = current === 0;
+  $('nextBtn').hidden = current === 3;
+  if (prev === 1 && current !== 1 && ktp.stage === 'crop') toast('Foto KTP belum di-crop. Kembali ke langkah 2 lalu tekan "Terapkan Crop".', true);
+  if (current === 1) drawCrop();
+  if (current === 3) renderSummary();
+  window.scrollTo(0, 0);
+}
+stepBtns.forEach(b => b.addEventListener('click', () => go(Number(b.dataset.go))));
+$('prevBtn').addEventListener('click', () => go(current - 1));
+$('nextBtn').addEventListener('click', () => go(current + 1));
+
+/* ---------- Profil ---------- */
+let profile = Object.assign({}, DEFAULT_PROFILE);
+let tujuanEdited = false, dendaEdited = false;
+const PF = { nama: 'pNama', alamat: 'pAlamat', wa: 'pWa', owner: 'pOwner', syarat: 'pSyarat', denda: 'pDenda', footer: 'pFooter' };
+const aturanRadios = document.querySelectorAll('input[name=pAturan]');
+
+function applyLocks() {
+  LOCKED.forEach(k => { profile[k] = BRAND_CONFIG[k]; });
+  if (LOCKED.includes('footer')) profile.custom = false;
+}
+function fillProfileForm() {
+  applyLocks();
+  for (const k in PF) { $(PF[k]).value = profile[k]; $(PF[k]).readOnly = LOCKED.includes(k); }
+  $('lockNote').hidden = !LOCKED.length;
+  $('pCustom').checked = profile.custom;
+  $('pCustom').disabled = LOCKED.includes('footer');
+  $('footerWrap').hidden = !profile.custom;
+  $('pToleransi').value = String(profile.toleransi);
+  aturanRadios.forEach(r => { r.checked = r.value === profile.aturan; });
+  showLogo();
+}
+function showLogo() {
+  const locked = LOCKED.includes('logo');
+  $('logoPreview').hidden = !profile.logo;
+  if (profile.logo) $('logoPreview').src = profile.logo;
+  $('logoPick').hidden = locked;
+  $('logoDel').hidden = locked || !profile.logo;
+}
+// Logo dari BRAND_CONFIG boleh JPG/SVG; diseragamkan ke PNG kecil untuk PDF
+async function normalizeLogo() {
+  const src = profile.logo;
+  if (!src || src.startsWith('data:image/png')) return;
+  let png = '';
+  try { png = scaled(await loadUrl(src), 250, 250).toDataURL('image/png'); } catch (e) { /* logo tidak terbaca */ }
+  if (BRAND_CONFIG.logo === src) BRAND_CONFIG.logo = png;
+  if (profile.logo === src) { profile.logo = png; showLogo(); }
+}
+function readProfileForm() {
+  for (const k in PF) profile[k] = val(PF[k]);
+  profile.custom = $('pCustom').checked;
+  profile.toleransi = Number($('pToleransi').value);
+  profile.aturan = Array.from(aturanRadios).some(r => r.checked && r.value === 'hari') ? 'hari' : 'overtime';
+  applyLocks();
+  if (!tujuanEdited) $('wTujuan').value = profile.nama;
+  if (!dendaEdited) $('nDenda').value = profile.denda;
+  drawKtp();
+  updateCalc();
+}
+function storeProfile() {
+  try { localStorage.setItem(PROFILE_KEY, JSON.stringify(profile)); return true; }
+  catch (e) { toast('Penyimpanan browser tidak tersedia. Profil hanya berlaku di sesi ini.', true); return false; }
+}
+Object.values(PF).forEach(id => $(id).addEventListener('input', readProfileForm));
+$('pToleransi').addEventListener('change', readProfileForm);
+aturanRadios.forEach(r => r.addEventListener('change', readProfileForm));
+$('pCustom').addEventListener('change', () => { $('footerWrap').hidden = !$('pCustom').checked; readProfileForm(); });
+$('pSave').addEventListener('click', () => { readProfileForm(); if (storeProfile()) toast('✅ Profil usaha tersimpan'); });
+$('pReset').addEventListener('click', async () => {
+  if (!await ask('Hapus profil usaha beserta logo dari perangkat ini?')) return;
+  try { localStorage.removeItem(PROFILE_KEY); } catch (e) {}
+  profile = Object.assign({}, DEFAULT_PROFILE);
+  fillProfileForm(); readProfileForm(); normalizeLogo();
+  toast('Profil direset');
+});
+$('pLogo').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file || LOCKED.includes('logo')) return;
+  try {
+    profile.logo = scaled(await loadImage(file), 250, 250).toDataURL('image/png');
+    showLogo();
+    toast('Logo dimuat. Tekan "Simpan Profil" agar tersimpan.');
+  } catch (err) { toast(err.message, true); }
+});
+$('logoDel').addEventListener('click', () => { profile.logo = ''; showLogo(); toast('Logo dihapus. Tekan "Simpan Profil".'); });
+
+/* ---------- KTP: data, crop & putar ---------- */
+const KTP_RATIO = 85.6 / 53.98;
+// original = foto asli (maks 2560px), base = hasil crop (dipakai watermark), boxes = sensor dalam koordinat foto asli
+const ktp = { stage: 'empty', original: null, rot: 0, ratio: true, crop: null, applied: null, base: null, boxes: [], drag: null, censor: false };
+const canvas = $('ktpCanvas'), ctx = canvas.getContext('2d');
+const cropCv = $('cropCanvas'), cropCtx = cropCv.getContext('2d');
+const view = { s: 1, pad: 0, img: null };
+let cropDrag = null, dragStart = null;
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+function srcSize() {
+  const o = ktp.original;
+  return ktp.rot % 180 ? { w: o.height, h: o.width } : { w: o.width, h: o.height };
+}
+// Gambar foto asli (sudah diputar) pada skala s
+function drawSource(g, s) {
+  const o = ktp.original, r = srcSize();
+  g.save();
+  g.scale(s, s);
+  g.translate(r.w / 2, r.h / 2);
+  g.rotate(ktp.rot * Math.PI / 180);
+  g.drawImage(o, -o.width / 2, -o.height / 2);
+  g.restore();
+}
+// Konversi kotak sensor antara koordinat foto asli dan foto yang sudah diputar
+function toRotated(b, rot) {
+  const W = ktp.original.width, H = ktp.original.height;
+  if (rot === 90) return { x: H - b.y - b.h, y: b.x, w: b.h, h: b.w };
+  if (rot === 180) return { x: W - b.x - b.w, y: H - b.y - b.h, w: b.w, h: b.h };
+  if (rot === 270) return { x: b.y, y: W - b.x - b.w, w: b.h, h: b.w };
+  return b;
+}
+function fromRotated(r, rot) {
+  const W = ktp.original.width, H = ktp.original.height;
+  if (rot === 90) return { x: r.y, y: H - r.x - r.w, w: r.h, h: r.w };
+  if (rot === 180) return { x: W - r.x - r.w, y: H - r.y - r.h, w: r.w, h: r.h };
+  if (rot === 270) return { x: W - r.y - r.h, y: r.x, w: r.h, h: r.w };
+  return r;
+}
+// Dibulatkan keluar agar tidak ada celah 1px di tepi sensor
+function fillBox(g, x, y, w, h) {
+  const x0 = Math.floor(x), y0 = Math.floor(y);
+  g.fillRect(x0, y0, Math.ceil(x + w) - x0, Math.ceil(y + h) - y0);
+}
+function point(cv, e) {
+  const r = cv.getBoundingClientRect();
+  return {
+    x: clamp((e.clientX - r.left - cv.clientLeft) * cv.width / cv.clientWidth, 0, cv.width),
+    y: clamp((e.clientY - r.top - cv.clientTop) * cv.height / cv.clientHeight, 0, cv.height)
+  };
+}
+
+function setStage(stage) {
+  ktp.stage = stage;
+  $('ktpCropper').hidden = stage !== 'crop';
+  $('ktpEditor').hidden = stage !== 'edit';
+}
+function setupCropView() {
+  const r = srcSize();
+  view.s = Math.min(1, 1000 / Math.max(r.w, r.h));
+  view.pad = Math.round(Math.max(r.w, r.h) * view.s * 0.035);
+  if (!view.img) view.img = el('canvas');
+  view.img.width = Math.round(r.w * view.s);
+  view.img.height = Math.round(r.h * view.s);
+  cropCv.width = view.img.width + view.pad * 2;
+  cropCv.height = view.img.height + view.pad * 2;
+  const g = view.img.getContext('2d');
+  drawSource(g, view.s);
+  g.fillStyle = '#000';
+  ktp.boxes.forEach(b => { const q = toRotated(b, ktp.rot); fillBox(g, q.x * view.s, q.y * view.s, q.w * view.s, q.h * view.s); });
+}
+function defaultCrop() {
+  const { w: W, h: H } = srcSize();
+  if (!ktp.ratio) return { x: W * .04, y: H * .04, w: W * .92, h: H * .92 };
+  const w = Math.min(W, H * KTP_RATIO) * .92, h = w / KTP_RATIO;
+  return { x: (W - w) / 2, y: (H - h) / 2, w, h };
+}
+// Banyaknya piksel canvas per 1 piksel layar, agar titik tarik tetap seukuran jari
+const cropUnit = () => cropCv.width / (cropCv.clientWidth || cropCv.width);
+function cropHandles() {
+  const c = ktp.crop, mx = c.x + c.w / 2, my = c.y + c.h / 2, x2 = c.x + c.w, y2 = c.y + c.h;
+  const list = [['nw', c.x, c.y], ['ne', x2, c.y], ['sw', c.x, y2], ['se', x2, y2]];
+  if (!ktp.ratio) list.push(['n', mx, c.y], ['s', mx, y2], ['w', c.x, my], ['e', x2, my]);
+  return list;
+}
+function drawCrop() {
+  if (ktp.stage !== 'crop') return;
+  const g = cropCtx, W = cropCv.width, H = cropCv.height, { s, pad } = view, c = ktp.crop, u = cropUnit();
+  g.fillStyle = '#0f172a';
+  g.fillRect(0, 0, W, H);
+  g.drawImage(view.img, pad, pad);
+  const x = pad + c.x * s, y = pad + c.y * s, w = c.w * s, h = c.h * s;
+  g.fillStyle = 'rgba(15,23,42,.65)';
+  g.beginPath(); g.rect(0, 0, W, H); g.rect(x, y, w, h); g.fill('evenodd');
+  g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = u;
+  g.beginPath();
+  for (let i = 1; i < 3; i++) {
+    g.moveTo(x + w * i / 3, y); g.lineTo(x + w * i / 3, y + h);
+    g.moveTo(x, y + h * i / 3); g.lineTo(x + w, y + h * i / 3);
+  }
+  g.stroke();
+  g.strokeStyle = '#34d399'; g.lineWidth = 2 * u; g.strokeRect(x, y, w, h);
+  cropHandles().forEach(([, hx, hy]) => {
+    g.beginPath(); g.arc(pad + hx * s, pad + hy * s, 8 * u, 0, Math.PI * 2);
+    g.fillStyle = '#fff'; g.fill();
+    g.lineWidth = 3 * u; g.strokeStyle = '#059669'; g.stroke();
+  });
+}
+function resizeCrop(drag, p) {
+  const { w: W, h: H } = srcSize(), st = drag.start, m = drag.mode;
+  if (m === 'move') return { x: clamp(st.x + p.x - drag.from.x, 0, W - st.w), y: clamp(st.y + p.y - drag.from.y, 0, H - st.h), w: st.w, h: st.h };
+  const min = Math.min(W, H) * 0.12;
+  const east = m.includes('e'), west = m.includes('w'), south = m.includes('s'), north = m.includes('n');
+  // Titik jangkar = sisi seberang yang tidak ditarik
+  const ax = west ? st.x + st.w : st.x, ay = north ? st.y + st.h : st.y;
+  const maxW = west ? ax : W - ax, maxH = north ? ay : H - ay;
+  let w = east ? p.x - ax : west ? ax - p.x : st.w;
+  let h = south ? p.y - ay : north ? ay - p.y : st.h;
+  if (ktp.ratio) {
+    const hi = Math.min(maxW, maxH * KTP_RATIO);
+    w = clamp(Math.max(w, h * KTP_RATIO), Math.min(min * KTP_RATIO, hi), hi);
+    h = w / KTP_RATIO;
+  } else {
+    w = clamp(w, Math.min(min, maxW), maxW);
+    h = clamp(h, Math.min(min, maxH), maxH);
+  }
+  return { x: west ? ax - w : ax, y: north ? ay - h : ay, w, h };
+}
+function cropPoint(e) {
+  const p = point(cropCv, e);
+  return { x: (p.x - view.pad) / view.s, y: (p.y - view.pad) / view.s };
+}
+cropCv.addEventListener('pointerdown', e => {
+  if (cropDrag) return;
+  const p = cropPoint(e), c = ktp.crop;
+  let mode = null, best = 24 * cropUnit() / view.s; // radius sentuh 24px layar
+  cropHandles().forEach(([k, x, y]) => { const d = Math.hypot(p.x - x, p.y - y); if (d <= best) { best = d; mode = k; } });
+  if (!mode && p.x >= c.x && p.x <= c.x + c.w && p.y >= c.y && p.y <= c.y + c.h) mode = 'move';
+  if (!mode) return;
+  e.preventDefault();
+  cropCv.setPointerCapture(e.pointerId);
+  cropDrag = { id: e.pointerId, mode, from: p, start: Object.assign({}, c) };
+});
+cropCv.addEventListener('pointermove', e => {
+  if (!cropDrag || e.pointerId !== cropDrag.id) return;
+  ktp.crop = resizeCrop(cropDrag, cropPoint(e));
+  drawCrop();
+});
+const endCrop = e => { if (cropDrag && e.pointerId === cropDrag.id) cropDrag = null; };
+cropCv.addEventListener('pointerup', endCrop);
+cropCv.addEventListener('pointercancel', endCrop);
+window.addEventListener('resize', drawCrop);
+
+function syncRatioButtons() {
+  $('ratioKtp').setAttribute('aria-pressed', String(ktp.ratio));
+  $('ratioFree').setAttribute('aria-pressed', String(!ktp.ratio));
+}
+function openCropper() {
+  setCensor(false);
+  setStage('crop');
+  setupCropView();
+  syncRatioButtons();
+  drawCrop();
+  $('ktpCropper').scrollIntoView({ block: 'start' });
+}
+function applyCrop() {
+  const c = ktp.crop, side = Math.max(c.w, c.h);
+  // Maks 1280px; crop kecil diperbesar ke 1000px agar teks watermark tetap tajam
+  const s = Math.min(1280 / side, Math.max(1, 1000 / side));
+  const out = el('canvas');
+  out.width = Math.round(c.w * s);
+  out.height = Math.round(c.h * s);
+  const g = out.getContext('2d');
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, out.width, out.height);
+  g.imageSmoothingQuality = 'high';
+  g.translate(-c.x * s, -c.y * s);
+  drawSource(g, s);
+  if (ktp.base) ktp.base.width = 0;
+  ktp.base = out;
+  ktp.applied = { x: c.x, y: c.y, s, rot: ktp.rot };
+  canvas.width = out.width;
+  canvas.height = out.height;
+  setStage('edit');
+  drawKtp();
+  $('ktpEditor').scrollIntoView({ block: 'start' });
+  toast('✅ Crop diterapkan. Atur watermark & sensor.');
+}
+$('ratioKtp').addEventListener('click', () => {
+  const { w: W, h: H } = srcSize(), c = ktp.crop;
+  ktp.ratio = true;
+  const w = Math.min(c.w, W, H * KTP_RATIO), h = w / KTP_RATIO;
+  ktp.crop = { x: clamp(c.x + (c.w - w) / 2, 0, W - w), y: clamp(c.y + (c.h - h) / 2, 0, H - h), w, h };
+  syncRatioButtons(); drawCrop();
+});
+$('ratioFree').addEventListener('click', () => { ktp.ratio = false; syncRatioButtons(); drawCrop(); });
+$('rotateBtn').addEventListener('click', () => {
+  ktp.rot = (ktp.rot + 90) % 360;
+  setupCropView();
+  ktp.crop = defaultCrop();
+  drawCrop();
+});
+$('cropReset').addEventListener('click', () => {
+  ktp.rot = 0;
+  ktp.ratio = false;
+  setupCropView();
+  const { w, h } = srcSize();
+  ktp.crop = { x: 0, y: 0, w, h };
+  syncRatioButtons(); drawCrop();
+  toast('Kembali ke foto asli (utuh, tidak diputar)');
+});
+$('cropApply').addEventListener('click', applyCrop);
+$('cropEdit').addEventListener('click', openCropper);
+
+/* ---------- KTP: watermark & sensor ---------- */
+function watermarkText() {
+  return [val('wKeperluan') || 'Verifikasi Sewa', val('wTujuan') || 'NAMA RENTAL', fmtDate($('wTanggal').value || isoDate(new Date()))]
+    .join(' • ').toUpperCase();
+}
+function drawKtp() {
+  const text = watermarkText();
+  $('wPreview').textContent = text;
+  $('oOp').textContent = $('wOpacity').value + '%';
+  $('oSize').textContent = ($('wSize').value / 10).toFixed(1) + '% lebar foto';
+  $('oAngle').textContent = $('wAngle').value + '°';
+  $('oGap').textContent = $('wGap').value;
+  if (!ktp.base) return;
+
+  const W = canvas.width, H = canvas.height, a = ktp.applied;
+  ctx.clearRect(0, 0, W, H);
+  ctx.drawImage(ktp.base, 0, 0);
+
+  ctx.fillStyle = '#000';
+  ktp.boxes.forEach(b => { const r = toRotated(b, a.rot); fillBox(ctx, (r.x - a.x) * a.s, (r.y - a.y) * a.s, r.w * a.s, r.h * a.s); });
+  if (ktp.drag) fillBox(ctx, ktp.drag.x, ktp.drag.y, ktp.drag.w, ktp.drag.h);
+
+  const size = Math.max(10, W * $('wSize').value / 1000);
+  const color = $('wColor').value;
+  ctx.save();
+  ctx.globalAlpha = $('wOpacity').value / 100;
+  ctx.font = 'bold ' + size + 'px Arial, sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = color === 'white' ? '#fff' : color === 'red' ? '#dc2626' : '#000';
+  if (color === 'white') { ctx.shadowColor = 'rgba(0,0,0,.7)'; ctx.shadowBlur = size * .15; ctx.shadowOffsetY = 1; }
+  ctx.translate(W / 2, H / 2);
+  ctx.rotate($('wAngle').value * Math.PI / 180);
+  const gap = Number($('wGap').value) / 35;
+  const stepX = ctx.measureText(text).width + size * 3 * gap;
+  const stepY = size * (1 + 2.5 * gap);
+  const R = Math.hypot(W, H) / 2;
+  for (let y = -R, row = 0; y <= R; y += stepY, row++) {
+    for (let x = -R - (row % 2) * stepX / 2; x <= R; x += stepX) ctx.fillText(text, x, y);
+  }
+  ctx.restore();
+
+  if ($('wFrame').checked) {
+    const lw = Math.max(3, W * .008), fs = Math.max(10, W * .022);
+    ctx.save();
+    ctx.strokeStyle = '#3730a3'; ctx.lineWidth = lw;
+    ctx.strokeRect(lw / 2, lw / 2, W - lw, H - lw);
+    const stamp = 'DIGUNAKAN ' + fmtDate($('wTanggal').value || isoDate(new Date()));
+    ctx.font = 'bold ' + fs + 'px Arial, sans-serif';
+    const tw = ctx.measureText(stamp).width + fs, th = fs * 1.8;
+    ctx.fillStyle = '#3730a3';
+    ctx.fillRect(W - tw - lw, H - th - lw, tw, th);
+    ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle';
+    ctx.fillText(stamp, W - tw - lw + fs / 2, H - th / 2 - lw);
+    ctx.restore();
+  }
+}
+
+async function onKtpFile(e) {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const original = scaled(await loadImage(file), 2560, 2560, '#fff');
+    removeKtp();
+    ktp.original = original;
+    ktp.ratio = true;
+    ktp.crop = defaultCrop();
+    openCropper();
+    toast('Foto dimuat. Atur crop, lalu tekan "Terapkan Crop".');
+  } catch (err) { toast(err.message, true); }
+}
+$('ktpFile').addEventListener('change', onKtpFile);
+$('ktpCam').addEventListener('change', onKtpFile);
+function removeKtp() {
+  [ktp.original, ktp.base, view.img].forEach(c => { if (c) c.width = c.height = 0; });
+  ktp.original = ktp.base = ktp.crop = ktp.applied = ktp.drag = null;
+  ktp.boxes = []; ktp.rot = 0;
+  cropDrag = dragStart = null;
+  setCensor(false);
+  canvas.width = canvas.height = cropCv.width = cropCv.height = 1;
+  setStage('empty');
+}
+['ktpRemove', 'cropRemove'].forEach(id => $(id).addEventListener('click', () => { removeKtp(); toast('Foto KTP dihapus dari memori'); }));
+
+['wKeperluan', 'wTanggal', 'wOpacity', 'wSize', 'wAngle', 'wGap', 'wColor', 'wFrame'].forEach(id => $(id).addEventListener('input', drawKtp));
+$('wTujuan').addEventListener('input', () => { tujuanEdited = val('wTujuan') !== ''; drawKtp(); });
+
+function setCensor(on) {
+  ktp.censor = on;
+  canvas.classList.toggle('censor', on);
+  $('censorBtn').textContent = '⬛ Mode Sensor: ' + (on ? 'Aktif' : 'Mati');
+  $('censorBtn').setAttribute('aria-pressed', String(on));
+  $('censorHint').hidden = !on;
+}
+$('censorBtn').addEventListener('click', () => setCensor(!ktp.censor));
+$('censorUndo').addEventListener('click', () => { ktp.boxes.pop(); drawKtp(); });
+$('censorClear').addEventListener('click', () => { ktp.boxes = []; drawKtp(); });
+
+canvas.addEventListener('pointerdown', e => {
+  if (!ktp.censor || dragStart) return;
+  e.preventDefault();
+  canvas.setPointerCapture(e.pointerId);
+  dragStart = Object.assign(point(canvas, e), { id: e.pointerId });
+});
+canvas.addEventListener('pointermove', e => {
+  if (!dragStart || e.pointerId !== dragStart.id) return;
+  const p = point(canvas, e);
+  ktp.drag = { x: Math.min(p.x, dragStart.x), y: Math.min(p.y, dragStart.y), w: Math.abs(p.x - dragStart.x), h: Math.abs(p.y - dragStart.y) };
+  drawKtp();
+});
+function endDrag(e) {
+  if (!dragStart || e.pointerId !== dragStart.id) return;
+  const d = ktp.drag, a = ktp.applied;
+  if (d && d.w > 4 && d.h > 4) ktp.boxes.push(fromRotated({ x: a.x + d.x / a.s, y: a.y + d.y / a.s, w: d.w / a.s, h: d.h / a.s }, a.rot));
+  ktp.drag = null; dragStart = null;
+  drawKtp();
+}
+canvas.addEventListener('pointerup', endDrag);
+canvas.addEventListener('pointercancel', endDrag);
+
+function download(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = el('a', { href: url, download: name });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+$('ktpDownload').addEventListener('click', () => {
+  if (ktp.stage !== 'edit') return toast('Terapkan crop foto KTP dulu', true);
+  drawKtp();
+  canvas.toBlob(b => {
+    if (!b) return toast('Gagal membuat JPG', true);
+    download(b, 'KTP-watermark-' + isoDate(new Date()) + '.jpg');
+    toast('✅ Foto ber-watermark diunduh');
+  }, 'image/jpeg', 0.92);
+});
+$('ktpUse').addEventListener('click', () => { go(2); toast('Foto KTP ber-watermark akan masuk ke PDF'); });
+
+/* ---------- Nota: unit & checklist ---------- */
+const DEFAULT_LISTS = {
+  kendaraan: ['STNK', 'Helm', 'Jas Hujan', 'Kunci Cadangan', 'BBM Sesuai Awal'],
+  kamera: ['Unit', 'Baterai', 'Charger', 'SD Card', 'Tas/Strap'],
+  camping: ['Tenda', 'Flysheet', 'Frame', 'Pasak', 'Matras/SB'],
+  custom: []
+};
+const KAT_LABEL = { kendaraan: 'Motor / Mobil', kamera: 'Kamera / Lensa', camping: 'Alat Camping', custom: 'Custom / Lainnya' };
+let lists, photos = [];
+function resetLists() {
+  lists = {};
+  for (const k in DEFAULT_LISTS) lists[k] = DEFAULT_LISTS[k].map(name => ({ name, checked: false }));
+}
+function renderChecklist() {
+  const kat = $('uKat').value, box = $('checklist');
+  document.querySelectorAll('[data-kat]').forEach(n => { n.hidden = n.dataset.kat !== kat; });
+  box.textContent = '';
+  if (!lists[kat].length) box.appendChild(el('p', { className: 'hint', textContent: 'Belum ada item. Tambahkan di bawah.' }));
+  lists[kat].forEach((item, i) => {
+    const row = el('div', { className: 'check' });
+    const label = el('label', { className: 'check' });
+    label.style.flex = '1';
+    const cb = el('input', { type: 'checkbox', checked: item.checked });
+    cb.addEventListener('change', () => { item.checked = cb.checked; });
+    label.append(cb, el('span', { textContent: item.name }));
+    const del = el('button', { type: 'button', className: 'x', textContent: '×' });
+    del.setAttribute('aria-label', 'Hapus ' + item.name);
+    del.addEventListener('click', () => { lists[kat].splice(i, 1); renderChecklist(); });
+    row.append(label, del);
+    box.appendChild(row);
+  });
+}
+function addItem() {
+  const name = val('newItem');
+  if (!name) return;
+  lists[$('uKat').value].push({ name, checked: true });
+  $('newItem').value = '';
+  renderChecklist();
+}
+$('uKat').addEventListener('change', renderChecklist);
+$('addItem').addEventListener('click', addItem);
+$('newItem').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addItem(); } });
+
+/* ---------- Nota: waktu & biaya ---------- */
+// Durasi & hari ditagih mengikuti toleransi dan aturan di Profil Usaha
+function billing() {
+  const a = $('tAmbil').value, b = $('tKembali').value;
+  const mins = a && b ? Math.round((new Date(b) - new Date(a)) / 6e4) : 0;
+  if (!(mins > 0)) return { valid: false, days: 0, overtime: 0, durasi: '-', ditagih: '-', rincian: '-' };
+  const tol = profile.toleransi * 60;
+  const full = Math.floor(mins / 1440), rest = mins - full * 1440;
+  const h = Math.floor(rest / 60), m = rest % 60;
+  const durasi = [full && full + ' hari', h && h + ' jam', m && m + ' menit'].filter(Boolean).join(' ');
+  let days = full, overtime = 0, note = '';
+  if (!full) {
+    days = 1;
+    note = ' (minimal 1 hari)';
+  } else if (rest > tol) {
+    if (profile.aturan === 'hari') days++;
+    else { overtime = Math.ceil((rest - tol) / 60); note = ' + catatan overtime ' + overtime + ' jam'; }
+  } else if (rest) {
+    note = ' (masih dalam toleransi)';
+  }
+  const ditagih = days + ' hari' + note;
+  return { valid: true, days, overtime, durasi, ditagih, rincian: durasi + ' — ditagih ' + ditagih };
+}
+function calc() {
+  const t = billing();
+  const qty = Math.max(1, Math.floor(Number($('bQty').value) || 1));
+  const tarif = num('bTarif'), extra = num('bExtra'), disc = num('bDisc'), dp = num('bDp');
+  const sewa = tarif * qty * t.days;
+  const total = Math.max(0, sewa + extra - disc);
+  return Object.assign(t, { qty, tarif, extra, disc, dp, sewa, total, sisa: total - dp });
+}
+const sisaLabel = c => c.sisa < 0 ? 'Kembalian' : 'Sisa Pembayaran';
+function sumRow(k, v, cls) {
+  const r = el('div', { className: 'sum' });
+  r.append(el('span', { textContent: k }), el('span', { textContent: v, className: cls || '' }));
+  return r;
+}
+function updateCalc() {
+  const c = calc();
+  const rule = 'Toleransi ' + profile.toleransi + ' jam, lewat itu ' + (profile.aturan === 'hari' ? 'dibulatkan +1 hari' : 'hari tetap dan overtime dicatat') + ' (ubah di tab Profil).';
+  $('durasi').textContent = (c.valid ? c.rincian : 'Durasi: -') + '\n' + rule;
+  $('overtimeHint').hidden = !c.overtime;
+  $('timeWarn').hidden = c.valid || !($('tAmbil').value && $('tKembali').value);
+  const box = $('totalBox');
+  box.textContent = '';
+  box.append(sumRow('Sewa (' + c.qty + ' unit × ' + c.days + ' hari)', rupiah(c.sewa)),
+    sumRow('Total Tagihan', rupiah(c.total), 'big'), sumRow('DP', rupiah(c.dp)), sumRow(sisaLabel(c), rupiah(Math.abs(c.sisa)), 'big'));
+}
+['tAmbil', 'tKembali', 'bTarif', 'bQty', 'bExtra', 'bDisc', 'bDp'].forEach(id => $(id).addEventListener('input', updateCalc));
+document.querySelectorAll('.money').forEach(i => i.addEventListener('input', () => {
+  const digits = i.value.replace(/\D/g, '').slice(0, 12);
+  i.value = digits ? Number(digits).toLocaleString('id-ID') : '';
+  updateCalc();
+}));
+$('nDenda').addEventListener('input', () => { dendaEdited = true; });
+
+/* ---------- Foto unit ---------- */
+function renderPhotos() {
+  const box = $('photos');
+  box.textContent = '';
+  photos.forEach((p, i) => {
+    const d = el('div');
+    const img = el('img', { src: p.data, alt: 'Foto unit ' + (i + 1) });
+    const cap = el('input', { value: p.caption, placeholder: 'mis. Baret bodi kanan', maxLength: 80 });
+    cap.setAttribute('aria-label', 'Keterangan foto ' + (i + 1));
+    cap.addEventListener('input', () => { p.caption = cap.value; });
+    const del = el('button', { type: 'button', className: 'btn dan full', textContent: 'Hapus' });
+    del.addEventListener('click', () => { photos.splice(i, 1); renderPhotos(); });
+    d.append(img, cap, del);
+    box.appendChild(d);
+  });
+  $('photoCount').textContent = '(' + photos.length + '/4)';
+  $('photoBtn').hidden = photos.length >= 4;
+}
+$('unitFiles').addEventListener('change', async e => {
+  const files = Array.from(e.target.files);
+  e.target.value = '';
+  if (files.length > 4 - photos.length) toast('Maksimal 4 foto. Kelebihan foto diabaikan.', true);
+  for (const f of files) {
+    if (photos.length >= 4) break;
+    try {
+      const c = scaled(await loadImage(f), 800, 800, '#fff');
+      if (photos.length >= 4) break;
+      photos.push({ data: c.toDataURL('image/jpeg', 0.8), w: c.width, h: c.height, caption: '' });
+      renderPhotos();
+    } catch (err) { toast(err.message, true); }
+  }
+});
+
+/* ---------- Tanda tangan ---------- */
+const sigs = {};
+['sigRenter', 'sigOwner'].forEach(id => {
+  const cv = $(id), g = cv.getContext('2d');
+  const s = sigs[id] = { cv, ink: false, id: null, last: null };
+  s.clear = () => { g.clearRect(0, 0, cv.width, cv.height); s.ink = false; s.id = null; };
+  cv.addEventListener('pointerdown', e => {
+    if (s.id !== null) return;
+    e.preventDefault();
+    cv.setPointerCapture(e.pointerId);
+    s.id = e.pointerId;
+    s.last = point(cv, e);
+    g.fillStyle = '#0f172a';
+    g.beginPath(); g.arc(s.last.x, s.last.y, 2, 0, Math.PI * 2); g.fill();
+  });
+  cv.addEventListener('pointermove', e => {
+    if (e.pointerId !== s.id) return;
+    const p = point(cv, e);
+    g.strokeStyle = '#0f172a'; g.lineWidth = 4; g.lineCap = g.lineJoin = 'round';
+    g.beginPath(); g.moveTo(s.last.x, s.last.y); g.lineTo(p.x, p.y); g.stroke();
+    // Satu ketukan saja tidak dianggap tanda tangan
+    if (Math.hypot(p.x - s.last.x, p.y - s.last.y) > 1) s.ink = true;
+    s.last = p;
+  });
+  const end = e => { if (e.pointerId === s.id) s.id = null; };
+  cv.addEventListener('pointerup', end);
+  cv.addEventListener('pointercancel', end);
+});
+document.querySelectorAll('[data-clear]').forEach(b => b.addEventListener('click', () => sigs[b.dataset.clear].clear()));
+
+/* ---------- Data nota ---------- */
+function unitExtra() {
+  const k = $('uKat').value;
+  if (k === 'kendaraan') return [['Plat Nomor', val('uPlat')], ['KM Awal', val('uKm')]];
+  if (k === 'kamera') return [['Serial Number', val('uSerial')]];
+  if (k === 'camping') return [['Kode Set', val('uKode')]];
+  return [];
+}
+const unitName = () => val('uNama') || KAT_LABEL[$('uKat').value];
+
+function renderSummary() {
+  const c = calc(), box = $('summary');
+  box.textContent = '';
+  const ktpText = ktp.stage === 'edit' ? 'Ada (ber-watermark)' : ktp.stage === 'crop' ? 'Belum di-crop' : 'Tidak disertakan';
+  const rows = [['No. Nota', val('nNo') || '-'], ['Penyewa', val('cNama') || '(belum diisi)'], ['Unit', unitName()]]
+    .concat(unitExtra().map(r => [r[0], r[1] || '-']), [
+      ['Ambil', fmtDT($('tAmbil').value)], ['Kembali', fmtDT($('tKembali').value)], ['Durasi', c.durasi], ['Ditagih', c.ditagih],
+      ['Kelengkapan', lists[$('uKat').value].filter(i => i.checked).length + ' dari ' + lists[$('uKat').value].length + ' dicentang'],
+      ['Total', rupiah(c.total)], ['DP', rupiah(c.dp)], [sisaLabel(c), rupiah(Math.abs(c.sisa))],
+      ['Foto KTP', ktpText], ['Foto unit', photos.length + ' foto']]);
+  rows.forEach(r => box.appendChild(sumRow(r[0], r[1])));
+  if (!c.valid) box.appendChild(el('p', { className: 'warn', textContent: 'Periksa waktu ambil & kembali di langkah 3.' }));
+  if (profile.syarat === DEFAULT_PROFILE.syarat || val('nDenda') === DEFAULT_PROFILE.denda) {
+    box.appendChild(el('p', { className: 'warn', textContent: 'Syarat/denda masih teks contoh. Sesuaikan di tab Profil sebelum dipakai.' }));
+  }
+  const thumbs = el('div', { className: 'thumbs' });
+  if (ktp.stage === 'edit') { drawKtp(); thumbs.appendChild(el('img', { src: canvas.toDataURL('image/jpeg', 0.7), alt: 'KTP ber-watermark' })); }
+  photos.forEach((p, i) => thumbs.appendChild(el('img', { src: p.data, alt: 'Foto unit ' + (i + 1) })));
+  box.appendChild(thumbs);
+}
+
+function validate(forPdf) {
+  if (!val('cNama')) return 'Isi nama penyewa di langkah 3';
+  if (!calc().valid) return 'Periksa waktu ambil & kembali di langkah 3';
+  if (forPdf && ktp.stage === 'crop') return 'Foto KTP belum di-crop. Tekan "Terapkan Crop" di langkah 2, atau hapus fotonya.';
+  return '';
+}
+
+/* ---------- PDF ---------- */
+// Font standar jsPDF hanya mendukung Latin-1; karakter lain (mis. emoji) dibuang
+const clean = s => String(s == null ? '' : s)
+  .replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"')
+  .replace(/[\u2013\u2014\u2022]/g, '-').replace(/\u2026/g, '...')
+  .replace(/[^\x20-\x7E\xA0-\xFF\n]/g, '');
+
+function buildPdf(level) {
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
+  const M = 12, W = 186, BOTTOM = 283;
+  const F = [9, 8.5, 7.8][level], LH = [4.2, 3.9, 3.5][level], KTP_H = [58, 52, 44][level], SIG_H = [22, 19, 17][level];
+  const c = calc();
+  let y = M;
+
+  const font = (size, bold, color) => {
+    doc.setFont('helvetica', bold ? 'bold' : 'normal');
+    doc.setFontSize(size);
+    doc.setTextColor.apply(doc, color || [15, 23, 42]);
+  };
+  const ensure = h => { if (y + h > BOTTOM) { doc.addPage(); y = M; return true; } return false; };
+  const wrap = (s, w) => doc.splitTextToSize(clean(s) || '-', w);
+  const bar = (x, w, title) => {
+    doc.setFillColor(238, 242, 255); doc.rect(x, y, w, 5.5, 'F');
+    font(F, true, [55, 48, 163]); doc.text(title, x + 2, y + 3.9);
+  };
+  const heading = (title, need) => { ensure(7 + (need || LH * 2)); bar(M, W, title); y += 9; };
+  const paragraph = (s, size) => {
+    font(size);
+    wrap(s, W - 4).forEach(line => { if (ensure(LH)) font(size); doc.text(line, M + 2, y); y += LH; });
+  };
+
+  /* Kop */
+  let tx = M;
+  if (profile.logo) {
+    try {
+      const p = doc.getImageProperties(profile.logo);
+      const r = Math.min(30 / p.width, 20 / p.height);
+      doc.addImage(profile.logo, 'PNG', M, y, p.width * r, p.height * r);
+      tx = M + p.width * r + 4;
+    } catch (e) { /* logo rusak: lewati */ }
+  }
+  font(14, true);
+  const nameLines = wrap(profile.nama || 'Usaha Rental', M + W - tx);
+  doc.text(nameLines, tx, y + 5);
+  let hy = y + 5 + nameLines.length * 5.5;
+  font(8.5, false, [71, 85, 105]);
+  const contact = [profile.alamat.replace(/\n/g, ', '), profile.wa && 'WhatsApp: ' + profile.wa].filter(Boolean).join('\n');
+  const info = contact ? wrap(contact, M + W - tx) : [];
+  if (contact) doc.text(info, tx, hy);
+  y = Math.max(y + (tx > M ? 21 : 10), hy + info.length * 3.8);
+  doc.setDrawColor(55, 48, 163); doc.setLineWidth(0.7); doc.line(M, y, M + W, y);
+  y += 6;
+  font(12.5, true); doc.text('SURAT PERJANJIAN & NOTA SEWA', 105, y, { align: 'center' });
+  y += 5;
+  font(F); doc.text(clean('No. Nota: ' + (val('nNo') || '-') + '     Tanggal: ' + fmtDate(isoDate(new Date()))), 105, y, { align: 'center' });
+  y += 4;
+
+  /* Data penyewa & unit, dua kolom */
+  const column = (x, w, rows) => {
+    let cy = y + 9;
+    rows.forEach(([k, v]) => {
+      font(F);
+      const lines = wrap(v, w - 27);
+      doc.setTextColor(100, 116, 139); doc.text(k, x + 2, cy);
+      doc.setTextColor(15, 23, 42); doc.text(lines, x + 27, cy);
+      cy += lines.length * LH;
+    });
+    return cy;
+  };
+  const left = [['Nama', val('cNama')], ['WhatsApp', val('cWa')], ['Alamat', val('cAlamat')], ['Jaminan', val('cJaminan')]];
+  const right = [['Kategori', KAT_LABEL[$('uKat').value]], ['Unit', unitName()]].concat(unitExtra(),
+    [['Ambil', fmtDT($('tAmbil').value)], ['Kembali', fmtDT($('tKembali').value)]]);
+  bar(M, 91, 'DATA PENYEWA');
+  bar(M + 95, 91, 'DETAIL UNIT');
+  y = Math.max(column(M, 91, left), column(M + 95, 91, right)) + 1;
+
+  /* Rincian durasi */
+  font(F, true);
+  const dur = wrap('Durasi: ' + c.rincian + ' (toleransi keterlambatan ' + profile.toleransi + ' jam)', W - 4);
+  const dh = dur.length * LH + 1.6;
+  ensure(dh);
+  doc.setFillColor(236, 253, 245); doc.rect(M, y - 3.2, W, dh, 'F');
+  font(F, true, [6, 95, 70]); doc.text(dur, M + 2, y + 0.4);
+  y += dh + 1.6;
+
+  /* Checklist */
+  const items = lists[$('uKat').value];
+  if (items.length) {
+    heading('CHECKLIST KELENGKAPAN (centang = diserahkan, silang = tidak)');
+    for (let i = 0; i < items.length; i += 3) {
+      font(F);
+      const cells = items.slice(i, i + 3).map(it => ({ it, lines: wrap(it.name, 54) }));
+      const h = Math.max.apply(null, cells.map(x => x.lines.length)) * LH + 0.8;
+      if (ensure(h)) font(F);
+      cells.forEach((cell, k) => {
+        const x = M + 2 + k * 62, top = y - 2.8;
+        doc.setDrawColor(100, 116, 139); doc.setLineWidth(0.25); doc.rect(x, top, 3.2, 3.2);
+        doc.setLineWidth(0.5);
+        if (cell.it.checked) {
+          doc.setDrawColor(5, 150, 105); doc.line(x + .6, top + 1.7, x + 1.3, top + 2.5); doc.line(x + 1.3, top + 2.5, x + 2.7, top + .7);
+        } else {
+          doc.setDrawColor(220, 38, 38); doc.line(x + .7, top + .7, x + 2.5, top + 2.5); doc.line(x + 2.5, top + .7, x + .7, top + 2.5);
+        }
+        doc.text(cell.lines, x + 5, y);
+      });
+      y += h;
+    }
+  }
+
+  /* Rincian biaya (kiri) dan KTP (kanan) agar KTP bisa tampil besar */
+  const withKtp = ktp.stage === 'edit';
+  const tw = withKtp ? 90 : W;
+  const costs = [['Sewa: ' + rupiah(c.tarif) + ' x ' + c.qty + ' unit x ' + c.days + ' hari', rupiah(c.sewa)],
+    ['Biaya Tambahan', rupiah(c.extra)], ['Diskon', rupiah(-c.disc)], ['TOTAL TAGIHAN', rupiah(c.total), true],
+    ['DP / Uang Muka', rupiah(c.dp)], [sisaLabel(c).toUpperCase(), rupiah(Math.abs(c.sisa)), true]];
+  const rows = costs.map(([k, v, strong]) => {
+    font(F, strong);
+    const lines = doc.splitTextToSize(clean(k), tw - doc.getTextWidth(v) - 7);
+    return { lines, v, strong, h: lines.length * LH + 1.2 };
+  });
+  const tableH = rows.reduce((n, r) => n + r.h, 0);
+  let iw = 0, ih = 0;
+  if (withKtp) {
+    const r = Math.min(92 / canvas.width, KTP_H / canvas.height);
+    iw = canvas.width * r; ih = canvas.height * r;
+  }
+  const secH = Math.max(tableH, ih);
+  y += 1;
+  ensure(7 + secH);
+  bar(M, tw, 'RINCIAN BIAYA');
+  if (withKtp) bar(M + 94, 92, 'IDENTITAS PENYEWA (KTP ber-watermark)');
+  y += 6.5;
+  let ry = y;
+  rows.forEach(r => {
+    doc.setDrawColor(203, 213, 225); doc.setLineWidth(0.2);
+    if (r.strong) { doc.setFillColor(241, 245, 249); doc.rect(M, ry, tw, r.h, 'FD'); } else doc.rect(M, ry, tw, r.h);
+    font(F, r.strong);
+    doc.text(r.lines, M + 2, ry + LH - 0.4);
+    doc.text(r.v, M + tw - 2, ry + LH - 0.4, { align: 'right' });
+    ry += r.h;
+  });
+  if (withKtp) doc.addImage(canvas.toDataURL('image/jpeg', 0.9), 'JPEG', M + 94 + (92 - iw) / 2, y, iw, ih);
+  y += secH + LH + 0.5;
+  paragraph('Denda keterlambatan: ' + (val('nDenda') || '-'), F);
+  y += 1;
+
+  /* Syarat */
+  heading('SYARAT & KETENTUAN');
+  paragraph(profile.syarat || '-', F - 0.5);
+
+  /* Tanda tangan: selalu satu blok utuh */
+  const block = SIG_H + 17;
+  ensure(block);
+  y += 3;
+  font(F); doc.text('Kedua pihak telah membaca dan menyetujui isi nota ini.', 105, y, { align: 'center' });
+  y += 5;
+  [[sigs.sigRenter, 'Penyewa', val('cNama'), 52], [sigs.sigOwner, 'Pemilik / Admin', profile.owner, 158]].forEach(([s, role, name, cx]) => {
+    font(F, true); doc.text(role, cx, y, { align: 'center' });
+    const h = SIG_H - 2, w = h * 600 / 260;
+    if (s.ink) doc.addImage(s.cv.toDataURL('image/png'), 'PNG', cx - w / 2, y + 1.5, w, h);
+    doc.setDrawColor(15, 23, 42); doc.setLineWidth(0.3); doc.line(cx - 30, y + SIG_H, cx + 30, y + SIG_H);
+    font(F); doc.text(wrap(name || '(........................)', 86).slice(0, 2), cx, y + SIG_H + 4, { align: 'center' });
+  });
+  return doc;
+}
+
+function addPhotoPage(doc) {
+  doc.addPage();
+  doc.setTextColor(15, 23, 42);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(13);
+  doc.text('LAMPIRAN FOTO KONDISI AWAL UNIT', 105, 18, { align: 'center' });
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+  doc.text(clean('No. Nota: ' + (val('nNo') || '-') + '  |  ' + unitName()).slice(0, 110), 105, 24, { align: 'center' });
+  photos.forEach((p, i) => {
+    const x = 12 + (i % 2) * 96, y = 32 + Math.floor(i / 2) * 122;
+    const bw = 90, bh = 100;
+    doc.setDrawColor(203, 213, 225); doc.setLineWidth(0.3); doc.rect(x, y, bw, bh + 16);
+    const r = Math.min((bw - 4) / p.w, (bh - 4) / p.h);
+    doc.addImage(p.data, 'JPEG', x + (bw - p.w * r) / 2, y + (bh - p.h * r) / 2, p.w * r, p.h * r);
+    doc.setFontSize(9);
+    doc.text(doc.splitTextToSize((i + 1) + '. ' + (clean(p.caption) || 'Tanpa keterangan'), bw - 6).slice(0, 3), x + 3, y + bh + 4);
+  });
+}
+
+function makePdf() {
+  if (ktp.stage === 'edit') drawKtp();
+  let doc;
+  // Coba tata letak normal, lalu lebih ringkas, agar isi utama muat 1 halaman
+  for (let level = 0; level < 3; level++) {
+    doc = buildPdf(level);
+    if (doc.getNumberOfPages() === 1) break;
+  }
+  // Kalau tetap lebih dari 1 halaman, pakai ukuran yang paling terbaca
+  if (doc.getNumberOfPages() > 1) doc = buildPdf(0);
+  if (photos.length) addPhotoPage(doc);
+  const total = doc.getNumberOfPages();
+  const footer = clean((profile.custom && profile.footer) || BRAND_CONFIG.footer || '');
+  for (let i = 1; i <= total; i++) {
+    doc.setPage(i);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(100, 116, 139);
+    if (footer) doc.text(footer, 12, 291);
+    doc.text('Halaman ' + i + ' dari ' + total, 198, 291, { align: 'right' });
+  }
+  return doc;
+}
+
+$('pdfBtn').addEventListener('click', async () => {
+  const problem = validate(true);
+  if (problem) return toast(problem, true);
+  if (!window.jspdf) return toast('Pustaka PDF belum termuat. Sambungkan internet lalu muat ulang halaman.', true);
+  const missing = ['sigRenter', 'sigOwner'].filter(id => !sigs[id].ink);
+  if (missing.length && !await ask('Tanda tangan belum lengkap. Tetap buat PDF dengan kolom tanda tangan kosong?')) return;
+  try {
+    const safe = (val('nNo') || 'nota').replace(/[^A-Za-z0-9_-]/g, '-');
+    makePdf().save('Nota-' + safe + '.pdf');
+    toast('✅ PDF berhasil dibuat');
+  } catch (err) {
+    console.error(err);
+    toast('Gagal membuat PDF: ' + err.message, true);
+  }
+});
+
+/* ---------- WhatsApp ---------- */
+function waText() {
+  const c = calc();
+  const t = s => String(s).replace(/[*_~`]/g, '');
+  const extra = unitExtra().filter(r => r[1]).map(r => r[0] + ': ' + t(r[1]));
+  return ['*REKAP SEWA — ' + t(profile.nama || 'Rental') + '*', '',
+    '*No. Nota:* ' + t(val('nNo') || '-'),
+    '*Penyewa:* ' + t(val('cNama')),
+    '*Unit:* ' + t(unitName()) + ' (' + c.qty + ' unit)'].concat(extra, ['',
+    '*Ambil:* ' + fmtDT($('tAmbil').value),
+    '*Kembali:* ' + fmtDT($('tKembali').value),
+    '*Durasi:* ' + c.rincian, '',
+    '*Total:* ' + rupiah(c.total),
+    '*DP:* ' + rupiah(c.dp),
+    '*' + sisaLabel(c) + ':* ' + rupiah(Math.abs(c.sisa)), '',
+    '⚠️ *Pengingat denda:* ' + t(val('nDenda') || '-') + ' (toleransi ' + profile.toleransi + ' jam)', '',
+    'Terima kasih 🙏']).join('\n');
+}
+// Cara lama untuk browser/WebView tanpa navigator.clipboard
+function legacyCopy(text) {
+  const ta = el('textarea', { value: text, readOnly: true });
+  ta.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;padding:0;margin:0;opacity:0;font-size:16px';
+  document.body.appendChild(ta);
+  ta.focus({ preventScroll: true });
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) { /* tidak didukung */ }
+  ta.remove();
+  return ok;
+}
+function showManualCopy(text) {
+  ask('Salin otomatis ditolak browser. Tekan lama teks di bawah, lalu pilih "Salin".');
+  $('modalCopy').value = text;
+  $('modalCopy').hidden = false;
+  $('modalNo').hidden = true;
+  $('modalYes').textContent = 'Tutup';
+  $('modalCopy').select();
+}
+$('waBtn').addEventListener('click', async () => {
+  const problem = validate();
+  if (problem) return toast(problem, true);
+  const text = waText();
+  let ok = false;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (e) { /* lanjut ke cara lama */ }
+  }
+  if (!ok) ok = legacyCopy(text);
+  if (ok) toast('✅ Rekap WhatsApp tersalin'); else showManualCopy(text);
+});
+
+/* ---------- Transaksi baru ---------- */
+const DATA_FIELDS = ['cNama', 'cWa', 'cAlamat', 'cJaminan', 'uNama', 'uPlat', 'uKm', 'uSerial', 'uKode', 'bTarif', 'bExtra', 'bDisc', 'bDp'];
+function hasTransactionData() {
+  return Boolean(ktp.original || photos.length || Object.values(sigs).some(s => s.ink) || DATA_FIELDS.some(id => val(id)) ||
+    Object.keys(lists).some(k => lists[k].some(i => i.checked) || lists[k].map(i => i.name).join('|') !== DEFAULT_LISTS[k].join('|')));
+}
+// Catatan: Safari di iPhone tidak menampilkan peringatan ini
+window.addEventListener('beforeunload', e => {
+  if (!hasTransactionData()) return;
+  e.preventDefault();
+  e.returnValue = '';
+});
+function newNumber() {
+  return 'RNT-' + isoDate(new Date()).replace(/-/g, '') + '-' + String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+}
+function newTransaction() {
+  removeKtp();
+  photos = []; renderPhotos();
+  Object.values(sigs).forEach(s => s.clear());
+  DATA_FIELDS.concat('ktpFile', 'ktpCam', 'unitFiles', 'newItem', 'modalCopy').forEach(id => { $(id).value = ''; });
+  $('summary').textContent = '';
+  $('bQty').value = 1;
+  $('uKat').value = 'kendaraan';
+  $('wKeperluan').value = 'Verifikasi Sewa';
+  tujuanEdited = dendaEdited = false;
+  $('wTujuan').value = profile.nama;
+  $('nDenda').value = profile.denda;
+  const now = new Date();
+  $('wTanggal').value = isoDate(now);
+  $('tAmbil').value = isoLocal(now);
+  $('tKembali').value = isoLocal(new Date(now.getTime() + 864e5));
+  $('nNo').value = newNumber();
+  resetLists(); renderChecklist(); updateCalc(); drawKtp();
+}
+$('newBtn').addEventListener('click', async () => {
+  if (!await ask('Hapus foto KTP, foto unit, tanda tangan, dan data penyewa? Profil usaha tetap tersimpan.')) return;
+  newTransaction();
+  go(1);
+  toast('Data sesi dihapus. Siap transaksi baru.');
+});
+
+/* ---------- Mulai ---------- */
+try {
+  const saved = JSON.parse(localStorage.getItem(PROFILE_KEY));
+  if (saved && typeof saved === 'object') {
+    for (const k in DEFAULT_PROFILE) if (typeof saved[k] === typeof DEFAULT_PROFILE[k]) profile[k] = saved[k];
+    for (const k in OLD_DEFAULTS) if (profile[k] === OLD_DEFAULTS[k]) profile[k] = DEFAULT_PROFILE[k];
+  }
+} catch (e) { /* data rusak atau storage diblokir: pakai default */ }
+if (profile.logo && !profile.logo.startsWith('data:image/')) profile.logo = '';
+profile.toleransi = clamp(Math.round(profile.toleransi) || 0, 0, 6);
+if (profile.aturan !== 'hari') profile.aturan = 'overtime';
+fillProfileForm();
+newTransaction();
+go(0);
+normalizeLogo();
+})();
+</script>
+</body>
+</html>
