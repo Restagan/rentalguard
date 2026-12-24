@@ -7,7 +7,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <link rel="icon" href="data:,">
 <title>RentalGuard — Watermark KTP &amp; Generator Nota Sewa</title>
-<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.3"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <style>
 [hidden] { display: none !important; }
@@ -237,10 +237,10 @@
   <div class="card">
     <h2>Unit</h2>
     <label class="f">Kategori Unit
-      <select id="uKat"><option value="kendaraan">Motor / Mobil</option><option value="kamera">Kamera / Lensa</option><option value="camping">Alat Camping</option><option value="custom">Custom / Lainnya</option></select>
+      <select id="uKat"><option value="motor">Motor</option><option value="mobil">Mobil</option><option value="kamera">Kamera / Lensa</option><option value="camping">Alat Camping</option><option value="custom">Custom / Lainnya</option></select>
     </label>
     <label class="f">Nama / Tipe Unit<input id="uNama" placeholder="mis. Honda Vario 160"></label>
-    <div class="two" data-kat="kendaraan">
+    <div class="two" data-kat="motor mobil">
       <label class="f">Plat Nomor<input id="uPlat" autocapitalize="characters"></label>
       <label class="f">KM Awal<input id="uKm" inputmode="numeric"></label>
     </div>
@@ -365,16 +365,33 @@ function toast(msg, isError) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.className = ''; }, 2800);
 }
+let closeModal = null;
 function ask(text) {
+  if (closeModal) closeModal(false); // jangan tumpuk dua dialog
   return new Promise(resolve => {
+    const modal = $('modal'), lastFocus = document.activeElement;
+    let downOnBackdrop = false;
+    const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); done(false); } };
+    const done = v => {
+      closeModal = null;
+      document.removeEventListener('keydown', onKey);
+      modal.hidden = true;
+      if (lastFocus && lastFocus.isConnected) lastFocus.focus({ preventScroll: true });
+      resolve(v);
+    };
+    closeModal = done;
     $('modalText').textContent = text;
     $('modalCopy').hidden = true;
     $('modalNo').hidden = false;
     $('modalYes').textContent = 'Ya, lanjutkan';
-    $('modal').hidden = false;
-    const done = v => { $('modal').hidden = true; resolve(v); };
+    modal.hidden = false;
+    document.addEventListener('keydown', onKey);
+    // Latar gelap = Batal, hanya bila sentuhan dimulai dan selesai di latar
+    modal.onpointerdown = e => { downOnBackdrop = e.target === modal; };
+    modal.onclick = e => { if (e.target === modal && downOnBackdrop) done(false); };
     $('modalYes').onclick = () => done(true);
     $('modalNo').onclick = () => done(false);
+    $('modalNo').focus({ preventScroll: true });
   });
 }
 
@@ -836,13 +853,18 @@ function endDrag(e) {
   drawKtp();
 }
 canvas.addEventListener('pointerup', endDrag);
-canvas.addEventListener('pointercancel', endDrag);
+// Sentuhan terputus (notifikasi, geser tepi layar): buang kotak yang sedang digambar
+canvas.addEventListener('pointercancel', e => {
+  if (!dragStart || e.pointerId !== dragStart.id) return;
+  ktp.drag = null; dragStart = null;
+  drawKtp();
+});
 
 function download(blob, name) {
   const url = URL.createObjectURL(blob);
   const a = el('a', { href: url, download: name });
   document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 $('ktpDownload').addEventListener('click', () => {
   if (ktp.stage !== 'edit') return toast('Terapkan crop foto KTP dulu', true);
@@ -857,12 +879,13 @@ $('ktpUse').addEventListener('click', () => { go(2); toast('Foto KTP ber-waterma
 
 /* ---------- Nota: unit & checklist ---------- */
 const DEFAULT_LISTS = {
-  kendaraan: ['STNK', 'Helm', 'Jas Hujan', 'Kunci Cadangan', 'BBM Sesuai Awal'],
+  motor: ['STNK', 'Helm', 'Jas Hujan', 'Kunci Cadangan', 'BBM Sesuai Awal'],
+  mobil: ['STNK', 'Kunci Cadangan', 'Ban Serep & Dongkrak', 'Segitiga Pengaman & P3K', 'Kartu E-Toll', 'BBM Sesuai Awal'],
   kamera: ['Unit', 'Baterai', 'Charger', 'SD Card', 'Tas/Strap'],
   camping: ['Tenda', 'Flysheet', 'Frame', 'Pasak', 'Matras/SB'],
   custom: []
 };
-const KAT_LABEL = { kendaraan: 'Motor / Mobil', kamera: 'Kamera / Lensa', camping: 'Alat Camping', custom: 'Custom / Lainnya' };
+const KAT_LABEL = { motor: 'Motor', mobil: 'Mobil', kamera: 'Kamera / Lensa', camping: 'Alat Camping', custom: 'Custom / Lainnya' };
 let lists, photos = [];
 function resetLists() {
   lists = {};
@@ -870,7 +893,7 @@ function resetLists() {
 }
 function renderChecklist() {
   const kat = $('uKat').value, box = $('checklist');
-  document.querySelectorAll('[data-kat]').forEach(n => { n.hidden = n.dataset.kat !== kat; });
+  document.querySelectorAll('[data-kat]').forEach(n => { n.hidden = !n.dataset.kat.split(' ').includes(kat); });
   box.textContent = '';
   if (!lists[kat].length) box.appendChild(el('p', { className: 'hint', textContent: 'Belum ada item. Tambahkan di bawah.' }));
   lists[kat].forEach((item, i) => {
@@ -946,12 +969,36 @@ function updateCalc() {
   box.append(sumRow('Sewa (' + c.qty + ' unit × ' + c.days + ' hari)', rupiah(c.sewa)),
     sumRow('Total Tagihan', rupiah(c.total), 'big'), sumRow('DP', rupiah(c.dp)), sumRow(sisaLabel(c), rupiah(Math.abs(c.sisa)), 'big'));
 }
-['tAmbil', 'tKembali', 'bTarif', 'bQty', 'bExtra', 'bDisc', 'bDp'].forEach(id => $(id).addEventListener('input', updateCalc));
-document.querySelectorAll('.money').forEach(i => i.addEventListener('input', () => {
-  const digits = i.value.replace(/\D/g, '').slice(0, 12);
-  i.value = digits ? Number(digits).toLocaleString('id-ID') : '';
-  updateCalc();
-}));
+['tAmbil', 'tKembali', 'bQty'].forEach(id => $(id).addEventListener('input', updateCalc));
+const groupThousands = digits => digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+document.querySelectorAll('.money').forEach(i => {
+  let pasted = '';
+  i.addEventListener('paste', e => { pasted = e.clipboardData ? e.clipboardData.getData('text') : ''; });
+  i.addEventListener('input', e => {
+    const type = e.inputType || '';
+    let raw = i.value;
+    // Tempelan seperti "1.500.000,00": buang sen agar tidak terbaca 100x lipat
+    const inserted = type === 'insertFromPaste' ? pasted : e.data || '';
+    if (/[.,]\d{2}\s*$/.test(inserted)) raw = raw.replace(/[.,]\d{2}\s*$/, '');
+    const caret = i.selectionStart == null ? raw.length : i.selectionStart;
+    let digits = raw.replace(/\D/g, '');
+    let before = raw.slice(0, caret).replace(/\D/g, '').length; // jumlah angka di kiri kursor
+    if (!type.startsWith('delete')) {
+      // Saat menghapus, nol di depan dibiarkan dulu supaya angka depan bisa diganti
+      const zeros = digits.length - digits.replace(/^0+(?=\d)/, '').length;
+      digits = digits.slice(zeros);
+      before = Math.max(0, before - zeros);
+    }
+    const out = groupThousands(digits.slice(0, 12));
+    i.value = out;
+    let pos = 0;
+    while (pos < out.length && before > 0) { if (out[pos] !== '.') before--; pos++; }
+    if (type === 'deleteContentForward' && out[pos] === '.') pos++;
+    if (document.activeElement === i) i.setSelectionRange(pos, pos);
+    updateCalc();
+  });
+  i.addEventListener('blur', () => { i.value = groupThousands(i.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '')); });
+});
 $('nDenda').addEventListener('input', () => { dendaEdited = true; });
 
 /* ---------- Foto unit ---------- */
@@ -1020,7 +1067,7 @@ document.querySelectorAll('[data-clear]').forEach(b => b.addEventListener('click
 /* ---------- Data nota ---------- */
 function unitExtra() {
   const k = $('uKat').value;
-  if (k === 'kendaraan') return [['Plat Nomor', val('uPlat')], ['KM Awal', val('uKm')]];
+  if (k === 'motor' || k === 'mobil') return [['Plat Nomor', val('uPlat')], ['KM Awal', val('uKm')]];
   if (k === 'kamera') return [['Serial Number', val('uSerial')]];
   if (k === 'camping') return [['Kode Set', val('uKode')]];
   return [];
@@ -1062,7 +1109,7 @@ const clean = s => String(s == null ? '' : s)
   .replace(/[\u2013\u2014\u2022]/g, '-').replace(/\u2026/g, '...')
   .replace(/[^\x20-\x7E\xA0-\xFF\n]/g, '');
 
-function buildPdf(level) {
+function buildPdf(level, ktpDataUrl) {
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
   const M = 12, W = 186, BOTTOM = 283;
@@ -1089,11 +1136,13 @@ function buildPdf(level) {
 
   /* Kop */
   let tx = M;
-  if (profile.logo) {
+  // Hanya PNG/JPEG; format lain (belum dikonversi normalizeLogo) dilewati
+  const logoType = /^data:image\/(png|jpe?g)[;,]/i.exec(profile.logo || '');
+  if (logoType) {
     try {
       const p = doc.getImageProperties(profile.logo);
       const r = Math.min(30 / p.width, 20 / p.height);
-      doc.addImage(profile.logo, 'PNG', M, y, p.width * r, p.height * r);
+      doc.addImage(profile.logo, logoType[1].toLowerCase() === 'png' ? 'PNG' : 'JPEG', M, y, p.width * r, p.height * r);
       tx = M + p.width * r + 4;
     } catch (e) { /* logo rusak: lewati */ }
   }
@@ -1166,14 +1215,14 @@ function buildPdf(level) {
   }
 
   /* Rincian biaya (kiri) dan KTP (kanan) agar KTP bisa tampil besar */
-  const withKtp = ktp.stage === 'edit';
+  const withKtp = Boolean(ktpDataUrl);
   const tw = withKtp ? 90 : W;
   const costs = [['Sewa: ' + rupiah(c.tarif) + ' x ' + c.qty + ' unit x ' + c.days + ' hari', rupiah(c.sewa)],
     ['Biaya Tambahan', rupiah(c.extra)], ['Diskon', rupiah(-c.disc)], ['TOTAL TAGIHAN', rupiah(c.total), true],
     ['DP / Uang Muka', rupiah(c.dp)], [sisaLabel(c).toUpperCase(), rupiah(Math.abs(c.sisa)), true]];
   const rows = costs.map(([k, v, strong]) => {
     font(F, strong);
-    const lines = doc.splitTextToSize(clean(k), tw - doc.getTextWidth(v) - 7);
+    const lines = doc.splitTextToSize(clean(k), Math.max(20, tw - doc.getTextWidth(v) - 7));
     return { lines, v, strong, h: lines.length * LH + 1.2 };
   });
   const tableH = rows.reduce((n, r) => n + r.h, 0);
@@ -1197,7 +1246,7 @@ function buildPdf(level) {
     doc.text(r.v, M + tw - 2, ry + LH - 0.4, { align: 'right' });
     ry += r.h;
   });
-  if (withKtp) doc.addImage(canvas.toDataURL('image/jpeg', 0.9), 'JPEG', M + 94 + (92 - iw) / 2, y, iw, ih);
+  if (withKtp) doc.addImage(ktpDataUrl, 'JPEG', M + 94 + (92 - iw) / 2, y, iw, ih);
   y += secH + LH + 0.5;
   paragraph('Denda keterlambatan: ' + (val('nDenda') || '-'), F);
   y += 1;
@@ -1207,7 +1256,7 @@ function buildPdf(level) {
   paragraph(profile.syarat || '-', F - 0.5);
 
   /* Tanda tangan: selalu satu blok utuh */
-  const block = SIG_H + 17;
+  const block = SIG_H + 19;
   ensure(block);
   y += 3;
   font(F); doc.text('Kedua pihak telah membaca dan menyetujui isi nota ini.', 105, y, { align: 'center' });
@@ -1215,9 +1264,9 @@ function buildPdf(level) {
   [[sigs.sigRenter, 'Penyewa', val('cNama'), 52], [sigs.sigOwner, 'Pemilik / Admin', profile.owner, 158]].forEach(([s, role, name, cx]) => {
     font(F, true); doc.text(role, cx, y, { align: 'center' });
     const h = SIG_H - 2, w = h * 600 / 260;
-    if (s.ink) doc.addImage(s.cv.toDataURL('image/png'), 'PNG', cx - w / 2, y + 1.5, w, h);
-    doc.setDrawColor(15, 23, 42); doc.setLineWidth(0.3); doc.line(cx - 30, y + SIG_H, cx + 30, y + SIG_H);
-    font(F); doc.text(wrap(name || '(........................)', 86).slice(0, 2), cx, y + SIG_H + 4, { align: 'center' });
+    if (s.ink) doc.addImage(s.cv.toDataURL('image/png'), 'PNG', cx - w / 2, y + 3.5, w, h);
+    doc.setDrawColor(15, 23, 42); doc.setLineWidth(0.3); doc.line(cx - 30, y + SIG_H + 2, cx + 30, y + SIG_H + 2);
+    font(F); doc.text(wrap(name || '(........................)', 86).slice(0, 2), cx, y + SIG_H + 6, { align: 'center' });
   });
   return doc;
 }
@@ -1230,26 +1279,28 @@ function addPhotoPage(doc) {
   doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
   doc.text(clean('No. Nota: ' + (val('nNo') || '-') + '  |  ' + unitName()).slice(0, 110), 105, 24, { align: 'center' });
   photos.forEach((p, i) => {
-    const x = 12 + (i % 2) * 96, y = 32 + Math.floor(i / 2) * 122;
-    const bw = 90, bh = 100;
+    const x = 12 + (i % 2) * 96, y = 32 + Math.floor(i / 2) * 96;
+    const bw = 90, bh = 72;
     doc.setDrawColor(203, 213, 225); doc.setLineWidth(0.3); doc.rect(x, y, bw, bh + 16);
     const r = Math.min((bw - 4) / p.w, (bh - 4) / p.h);
     doc.addImage(p.data, 'JPEG', x + (bw - p.w * r) / 2, y + (bh - p.h * r) / 2, p.w * r, p.h * r);
     doc.setFontSize(9);
-    doc.text(doc.splitTextToSize((i + 1) + '. ' + (clean(p.caption) || 'Tanpa keterangan'), bw - 6).slice(0, 3), x + 3, y + bh + 4);
+    doc.text(doc.splitTextToSize((i + 1) + '. ' + (clean(p.caption).trim() || 'Tanpa keterangan'), bw - 6).slice(0, 3), x + 3, y + bh + 4);
   });
 }
 
 function makePdf() {
-  if (ktp.stage === 'edit') drawKtp();
+  // Konversi foto KTP cukup sekali, dipakai ulang oleh semua percobaan tata letak
+  let ktpDataUrl = null;
+  if (ktp.stage === 'edit') { drawKtp(); ktpDataUrl = canvas.toDataURL('image/jpeg', 0.9); }
   let doc;
   // Coba tata letak normal, lalu lebih ringkas, agar isi utama muat 1 halaman
   for (let level = 0; level < 3; level++) {
-    doc = buildPdf(level);
+    doc = buildPdf(level, ktpDataUrl);
     if (doc.getNumberOfPages() === 1) break;
   }
   // Kalau tetap lebih dari 1 halaman, pakai ukuran yang paling terbaca
-  if (doc.getNumberOfPages() > 1) doc = buildPdf(0);
+  if (doc.getNumberOfPages() > 1) doc = buildPdf(0, ktpDataUrl);
   if (photos.length) addPhotoPage(doc);
   const total = doc.getNumberOfPages();
   const footer = clean((profile.custom && profile.footer) || BRAND_CONFIG.footer || '');
@@ -1315,6 +1366,7 @@ function showManualCopy(text) {
   $('modalCopy').hidden = false;
   $('modalNo').hidden = true;
   $('modalYes').textContent = 'Tutup';
+  $('modalCopy').focus();
   $('modalCopy').select();
 }
 $('waBtn').addEventListener('click', async () => {
@@ -1351,7 +1403,7 @@ function newTransaction() {
   DATA_FIELDS.concat('ktpFile', 'ktpCam', 'unitFiles', 'newItem', 'modalCopy').forEach(id => { $(id).value = ''; });
   $('summary').textContent = '';
   $('bQty').value = 1;
-  $('uKat').value = 'kendaraan';
+  $('uKat').value = 'motor';
   $('wKeperluan').value = 'Verifikasi Sewa';
   tujuanEdited = dendaEdited = false;
   $('wTujuan').value = profile.nama;
